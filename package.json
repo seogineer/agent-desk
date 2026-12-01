@@ -1,0 +1,29 @@
+{
+  "name": "agent-desk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev:server": "npm run dev -w server",
+    "dev:web": "npm run dev -w web",
+    "typecheck": "tsc -p tsconfig.check.json && npm run typecheck -w web",
+    "build": "npm run build -w server && npm run build -w web",
+    "test": "tsx --test server/test/*.test.ts",
+    "verify:eip712": "tsx scripts/verify-eip712.ts",
+    "demo:sim": "tsx scripts/sim-demo.ts",
+    "probe:hsp": "tsx scripts/probe-hsp.ts",
+    "verify": "npm run typecheck && npm test && npm run verify:eip712 && npm run demo:sim && npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}

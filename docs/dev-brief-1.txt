@@ -1,0 +1,79 @@
+# 개발 브리프 1 — Agent Desk 착수 (자격증명 없이 가능한 범위)
+
+당신은 HSK Chain Horizon Hackathon · Seoul 트랙 2 (Agent Payments & A2A Settlement) 프로젝트 **Agent Desk**의 개발자입니다. 작업 디렉터리는 `~/workspace/hsk-agent-desk/` 입니다. 아래 기획 요약을 따르되, 이 브리프의 단계 목표가 이번 작업 범위입니다.
+
+## 프로젝트 개요 (기획안 요약)
+
+- 브리핑 비서가 "요금표 2개 대조" 작업을 외부 근거 검증 에이전트에게 발주한다. 검증 에이전트는 건당 가격·수취 지갑·결제 네트워크·견적 만료 시각이 담긴 견적을 제시한다.
+- Payment Agent는 견적을 예산(건당 최대 **0.10 USDC**)과 대조·검증하고, HSP를 통해 Cart Mandate 생성 → EIP-712 서명 → 게이트웨이 정산 → 정산 확인 후에만 결과물(근거표) 인수를 허용한다.
+- 성공 장면: 작업 1건 **0.05 USDC** 결제 성공 → 거래 해시와 근거표가 같은 작업 카드에 표시.
+- 실패 장면: **0.15 USDC** 견적은 예산 초과로 **서명 전에 자동 거절** (서명 0회, 제출 0회). 성공·거절 모두 **같은 예산 검증 코드**를 거친다.
+- HSP MCP QA 서버: `https://mcp-qa.hashkeymerchant.com/` — 도구 6종: `get_chain_config`, `create_order`, `prepare_payment`, `finalize_payment`, `submit_payment`, `query_payment`. 결제 상태 조회 키는 `cart_mandate_id` 또는 `flow_id`.
+- 게이트웨이 자격증명(`app_key`/`app_secret`)은 아직 발급 대기 중이라 **실결제는 이번 범위 밖**이다. 자격증명 없이 가능한 것까지만 구현한다.
+
+## 사전 조사 결과 (이미 확인된 사실 — 다시 처음부터 조사하지 말 것)
+
+- 이 VM에서 curl로 MCP QA 서버의 `/`, `/mcp`, `/sse`, `/api/mcp` 경로에 GET 및 JSON-RPC `initialize` POST를 시도한 결과, 전 경로가 **Cloudflare 403 "Attention Required"** HTML을 반환했다 (데이터센터 IP에 대한 엣지 봇 차단으로 추정, MCP 애플리케이션 계층에 도달하지 못함). 그래도 아래 2단계에서 공식 MCP SDK 클라이언트로 실제 연결을 시도하고, 결과를 있는 그대로 기록하라. SDK도 막히면 그 오류 전문을 기록하면 된다 — 실패 자체가 이번 단계의 정당한 산출물이다.
+- HSK Chain: 테스트넷 Chain ID 133 (RPC https://testnet.hsk.xyz), 메인넷 Chain ID 177.
+- Node v24.22.1, npm 10.9.4 사용 가능.
+
+## 이번 단계 목표
+
+### 1. TypeScript 단일 저장소 스캐폴딩
+
+- npm workspaces 기반 모노레포: `server/` (Fastify 백엔드), `web/` (React + Vite 대시보드 골격), 루트에 공통 설정.
+- 의존성: fastify, @fastify/cors, zod, ethers **v6**, @modelcontextprotocol/sdk, typescript, tsx. SQLite는 better-sqlite3를 우선 시도하고 네이티브 빌드가 실패하면 Node 24 내장 `node:sqlite`로 대체하라 (어느 쪽을 썼는지 보고서에 명시).
+- `server/` 모듈 구성:
+  - `src/config.ts` — 환경변수 로딩 (`HSP_MODE`: `qa` | `sim`, `HSP_MCP_URL`, `HSP_API_BASE`, `APP_KEY`, `APP_SECRET`, `WALLET_PRIVATE_KEY`, `PORT`), `.env.example` 동반.
+  - `src/db.ts` + `src/ledger.ts` — SQLite 원장. 테이블: `jobs`(작업), `quotes`(견적), `payments`(결제 시도·상태 전이·거래 해시·cart_mandate_id/flow_id), `deliverables`(결과물). 같은 작업의 동시 결제 요청을 막는 고유 제약 포함.
+  - `src/budget.ts` — 예산 검증 로직. 견적 금액·통화·수취인·체인·만료 시각을 정책(건당 최대 0.10 USDC)과 대조하고, 판정 결과와 사유를 구조화해 반환. **실결제 경로와 시뮬레이터가 공유하는 단일 구현**이어야 한다.
+  - `src/wallet.ts` — EIP-712 서명 모듈 (아래 3번).
+  - `src/hsp/client.ts` — MCP 클라이언트 (아래 2번).
+  - `src/hsp/simulator.ts` — 로컬 시뮬레이터 (아래 4번).
+  - `src/payment-agent.ts` — 흐름 오케스트레이션: 견적 수신 → 예산 검증 → (qa|sim) 주문·준비·서명·최종화·제출·조회 → 정산 성공 시에만 결과물 공개.
+  - `src/service-agent.ts` — 검증 에이전트 역할: 버전 고정된 공개 요금표 2개(데모용 고정 데이터)를 근거로 견적 제시와 결과물(근거표) 보관·공개.
+  - `src/routes.ts` + `src/index.ts` — REST API: 작업 생성, 견적 요청, 결제 실행, 작업 목록/상세 조회, 헬스체크.
+- `web/`: Vite + React 골격. 작업 카드 목록, 견적·예산 판정·서명 필드·게이트웨이 상태·결과물·(있으면) 익스플로러 링크를 보여줄 자리만 잡고, 백엔드 API를 호출해 작업 목록을 렌더링하는 최소 동작까지. 화면에 `QA 실거래` / `로컬 시뮬레이션` 모드 표시 배지 포함.
+- 루트 `README.md`: 프로젝트 개요, 아키텍처, 실행법, 현재 검증된 범위와 미검증 범위(HSP 실결제는 자격증명 대기 중)를 정직하게 기재.
+- `.gitignore`: `node_modules`, `.env`, `*.key`, `data/` 등. 로컬에서 `git init`만 하고 커밋·푸시는 하지 마라.
+
+### 2. HSP MCP 스키마 조회 시도
+
+- `@modelcontextprotocol/sdk`의 Streamable HTTP 클라이언트 트랜스포트로 `https://mcp-qa.hashkeymerchant.com/` 에 연결을 시도하는 스크립트 `server/src/scripts/probe-hsp.ts` (또는 `scripts/probe-hsp.ts`)를 작성하고 **실제로 실행**하라. 경로는 루트와 `/mcp`를 시도할 수 있게 하라.
+- 연결되면 `tools/list`로 도구 6종의 이름·설명·입력 스키마(JSON Schema)를 전부 가져와 `docs/hsp-tool-schemas.md`에 기록하라.
+- 연결이 막히면 `docs/hsp-tool-schemas.md`에 다음을 정확히 기록하라: 시도한 URL·전송 방식·시각, 받은 HTTP 상태와 응답/오류 전문(Cloudflare 403이면 그 사실과 CF-RAY 등 식별자), "애플리케이션 계층 도달 여부"에 대한 판단, 그리고 공개 자료(뭄바이 에디션 공개 구현)로 알려진 도구 6종의 이름과 역할은 **"미검증 — 공개 자료 기반"** 으로 구분해 적어라. 추측한 스키마를 확인된 것처럼 쓰지 마라.
+
+### 3. EIP-712 서명 모듈
+
+- `TransferWithAuthorization` (EIP-3009 형식) 타입 정의: 필드 `from`(address), `to`(address), `value`(uint256), `validAfter`(uint256), `validBefore`(uint256), `nonce`(bytes32). 도메인은 데모용 토큰을 가정해 `name`, `version`, `chainId: 133`, `verifyingContract`(명백한 플레이스홀더 주소)를 파라미터화하라. 실제 HSP 도메인은 자격증명·스키마 확보 후 교체할 값임을 코드 주석과 README에 명시.
+- 로컬 테스트 지갑으로 서명하고 `verifyTypedData`로 서명자를 복구해 서명자 주소와 일치하는지 검증하는 스크립트 `scripts/verify-eip712.ts`를 작성하고 **실제로 실행해 통과를 확인**하라.
+- 테스트 키는 로컬 전용: 스크립트 실행 시점에 생성하거나 gitignore된 로컬 파일에서만 읽고, 소스 코드에 하드코딩하거나 외부로 전송하지 마라.
+
+### 4. 로컬 시뮬레이터 모드
+
+- `HSP_MODE=sim`일 때 게이트웨이 없이 전체 흐름이 도는 폴백 구현: 발주 → 견적 → 예산 검증 → **실제 EIP-712 서명 수행** → 정산 상태 전이(`CREATED → PREPARED → SIGNED → SUBMITTED → SETTLED`) → 결과물 인수 공개. 거래 해시는 시뮬레이션임이 드러나게 생성하고(예: 실제 서명 해시 기반 + `sim` 표기), 원장과 API 응답에서 실거래와 구분하라.
+- 실패 장면 포함: 0.15 USDC 견적은 예산 검증에서 거절되어 서명·제출이 일어나지 않는다. 거절된 시도도 원장에 사유와 함께 기록하되, 서명 횟수 0·제출 횟수 0을 확인할 수 있게 하라.
+- E2E 데모 스크립트 `scripts/sim-demo.ts`: 성공 장면(0.05 USDC)과 실패 장면(0.15 USDC)을 순서대로 실행하고 각 단계 결과를 콘솔에 출력하라. **실제로 실행해 전 구간 통과를 확인**하라.
+
+### 5. 데이터 모델·예산 규칙
+
+- 작업·견적 데이터 모델은 Zod 스키마로 정의하고 서버 경계에서 검증하라. 금액은 USD 표시액과 토큰 최소 단위(6 decimals 가정)를 구분해 다루라.
+- 예산 규칙: 건당 최대 **0.10 USDC**, 견적 만료 시각 경과 시 거절, 수취인·체인·자산 불일치 시 거절. 판정 사유 코드를 남겨라.
+
+## 금지 사항
+
+- 실제 결제, 실제 온체인 전송, 외부 서비스로 자금·키 전송 금지.
+- 자격증명이 필요한 호출은 시도하되, 막히면 우회하지 말고 기록만 하라.
+- 테스트 키·시드를 소스에 하드코딩하거나 이 보고서/로그에 평문으로 남기지 마라 (주소 공개키와 서명 검증 결과는 기록 가능).
+- GitHub 푸시·원격 저장소 연결 금지 (로컬 `git init`까지만).
+
+## 검증 후 보고
+
+작업이 끝나면 `docs/dev-report-1.md`에 다음을 한국어로 작성하라:
+1. 구축된 저장소 구조 (트리 또는 표)
+2. MCP 스키마 조회 결과: 성공 여부, 성공 시 도구 6종 스키마 확보 여부, 실패 시 막힌 지점과 오류 요약 (`docs/hsp-tool-schemas.md` 경로 명시)
+3. EIP-712 검증 스크립트 실행 결과 (서명자 복구 일치 여부)
+4. 시뮬레이터 E2E 실행 결과: 성공 장면 단계별 상태 전이, 실패 장면 거절 사유와 서명·제출 횟수
+5. 실행한 검증 명령과 결과 요약 (타입체크, 서버 기동·헬스체크, 웹 빌드)
+6. 자격증명 회신 후 바로 할 다음 단계 목록
+7. 미해결 이슈·가정한 값(플레이스홀더) 목록

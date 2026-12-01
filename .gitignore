@@ -1,0 +1,18 @@
+node_modules/
+dist/
+data/
+
+# 비밀값
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# 기타
+*.log
+*.sqlite
+*.sqlite-*
+.DS_Store
+.claude/settings.local.json
+docs/dev-log-*.txt

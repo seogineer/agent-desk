@@ -1,0 +1,91 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 24px 16px;
+}
+
+.top,
+.card > header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.top button {
+  margin-left: auto;
+}
+
+.badge,
+.status {
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.badge-sim {
+  color: #b45309;
+}
+
+.badge-qa {
+  color: #1d4ed8;
+}
+
+.status-DELIVERED {
+  color: #15803d;
+}
+
+.status-REJECTED,
+.status-PAYMENT_FAILED,
+.error {
+  color: #b91c1c;
+}
+
+.card {
+  border: 1px solid #8886;
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+
+.muted {
+  opacity: 0.65;
+}
+
+dl > div {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: 8px;
+}
+
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, monospace;
+}
+
+section {
+  overflow-x: auto;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+th,
+td {
+  border: 1px solid #8886;
+  padding: 4px 8px;
+  text-align: left;
+}
